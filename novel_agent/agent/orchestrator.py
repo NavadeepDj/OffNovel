@@ -338,6 +338,7 @@ class VoiceAgent:
                     ),
                     ChoiceOption(label="Cancel", value="Cancel download"),
                 ]
+                self._remember(transcript or user_text, question)
                 return None, AgentResult(
                     reply=question,
                     provider=provider_used,
@@ -409,6 +410,24 @@ class VoiceAgent:
                     chapters=downloaded_chapters,
                     failed_chapters=failed_chapters,
                 )
+
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": turn.reply_text,
+                    "tool_calls": [
+                        {
+                            "id": c.id,
+                            "type": "function",
+                            "function": {
+                                "name": c.name,
+                                "arguments": json.dumps(c.arguments),
+                            },
+                        }
+                        for c in turn.tool_calls
+                    ],
+                }
+            )
 
             for call in turn.tool_calls:
                 outcome, early_result = await self._run_tool_call(

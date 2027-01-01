@@ -26,3 +26,10 @@ def test_pwa_shell_and_offline_assets_served():
         db_js = client.get("/static/db.js")
         assert db_js.status_code == 200
         assert "indexedDB" in db_js.text
+
+        app_js = client.get("/static/app.js")
+        assert app_js.status_code == 200
+        assert '"scroll"' in app_js.text
+        assert '"visibilitychange"' in app_js.text
+        assert "window.scrollY" in app_js.text
+        assert "Network error:" in app_js.text

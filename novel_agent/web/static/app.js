@@ -96,12 +96,16 @@ async function sendTextCommand(text) {
   }
   renderChoices([]);
   setStatus("Sending...");
-  const resp = await fetch("/api/chat", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text }),
-  });
-  await readNdjsonStream(resp);
+  try {
+    const resp = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    await readNdjsonStream(resp);
+  } catch (err) {
+    setStatus(`Network error: ${err?.message || "Unable to reach server. Your Offline Library is still available below."}`);
+  }
 }
 
 async function sendVoiceBlob(blob, mimeType) {
@@ -110,11 +114,16 @@ async function sendVoiceBlob(blob, mimeType) {
     return;
   }
   renderChoices([]);
-  const form = new FormData();
-  const ext = mimeType.includes("mp4") ? "mp4" : "webm";
-  form.append("audio", blob, `voice.${ext}`);
-  const resp = await fetch("/api/voice", { method: "POST", body: form });
-  await readNdjsonStream(resp);
+  setStatus("Uploading voice command...");
+  try {
+    const form = new FormData();
+    const ext = mimeType.includes("mp4") ? "mp4" : "webm";
+    form.append("audio", blob, `voice.${ext}`);
+    const resp = await fetch("/api/voice", { method: "POST", body: form });
+    await readNdjsonStream(resp);
+  } catch (err) {
+    setStatus(`Network error: ${err?.message || "Unable to upload voice command. Your Offline Library is still available below."}`);
+  }
 }
 
 async function toggleRecording() {
@@ -257,6 +266,21 @@ function renderCurrentChapter(scrollY = 0) {
   persistPosition(ch.number, scrollY);
 }
 
+async function saveCurrentScrollPosition() {
+  if (!readerSettings || !currentNovelSlug) return;
+  const readerView = el("reader-view");
+  if (!readerView || readerView.classList.contains("hidden")) return;
+  const ch = currentChapters[currentIndex];
+  if (!ch) return;
+
+  readerSettings.positions = readerSettings.positions || {};
+  readerSettings.positions[currentNovelSlug] = {
+    chapter: ch.number,
+    scrollY: Math.round(window.scrollY),
+  };
+  await saveReaderSettings(readerSettings).catch(() => {});
+}
+
 async function persistPosition(chapterNumber, scrollY) {
   if (!currentNovelSlug) return;
   readerSettings.positions = readerSettings.positions || {};
@@ -305,16 +329,43 @@ async function init() {
   el("login-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const passcode = el("passcode-input").value;
-    const resp = await fetch("/api/auth/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ passcode }),
-    });
-    if (resp.ok) {
-      el("auth-view").classList.add("hidden");
-      el("auth-error").textContent = "";
-    } else {
-      el("auth-error").textContent = "Wrong passcode.";
+    el("auth-error").textContent = "";
+    try {
+      const resp = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ passcode }),
+      });
+      if (resp.ok) {
+        el("auth-view").classList.add("hidden");
+        el("auth-error").textContent = "";
+      } else {
+        el("auth-error").textContent = "Wrong passcode.";
+      }
+    } catch (err) {
+      el("auth-error").textContent = `Network error: ${err?.message || "Unable to reach server."}`;
+    }
+  });
+
+  let scrollSaveTimer = null;
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (scrollSaveTimer) clearTimeout(scrollSaveTimer);
+      scrollSaveTimer = setTimeout(() => {
+        saveCurrentScrollPosition();
+      }, 300);
+    },
+    { passive: true }
+  );
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      if (scrollSaveTimer) {
+        clearTimeout(scrollSaveTimer);
+        scrollSaveTimer = null;
+      }
+      saveCurrentScrollPosition();
     }
   });
 

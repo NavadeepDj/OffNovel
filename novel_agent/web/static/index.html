@@ -7,7 +7,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
-<body class="theme-dark">
+<body class="theme-light">
   <header class="topbar">
     <div class="brand">Novel Voice Reader</div>
     <nav class="tabs">
@@ -27,7 +27,7 @@
       <p id="auth-error" class="novel-meta"></p>
     </section>
 
-    <section id="home-view">
+    <section id="home-view" class="home-shell">
       <div class="voice-card">
         <div class="mic-area">
           <button id="mic-btn" class="mic-btn" type="button" aria-label="Record voice command">🎙️</button>
@@ -47,17 +47,21 @@
       </div>
     </section>
 
-    <section id="reader-view" class="hidden">
+    <section id="reader-view" class="reader-shell hidden">
       <div class="reader-header">
-        <h2 id="reader-novel-title">No Novel Selected</h2>
-        <div id="reader-chapter-title" class="novel-meta"></div>
+        <h1 id="reader-novel-title" class="reader-novel-title">No Novel Selected</h1>
+        <div id="reader-chapter-title" class="reader-chapter-title"></div>
       </div>
 
       <div class="reader-nav">
-        <button id="prev-top" type="button">← Prev</button>
-        <select id="chapter-select"></select>
-        <button id="next-top" type="button">Next →</button>
-        <button id="toggle-settings" type="button">Aa</button>
+        <button id="prev-top" class="nf-btn" type="button">&#8249; Prev Chapter</button>
+        <button id="toggle-chapters-top" class="nf-btn nf-icon-btn" type="button" aria-label="Chapter list" title="Chapter list">&#9776;</button>
+        <button id="next-top" class="nf-btn" type="button">Next Chapter &#8250;</button>
+        <button id="toggle-settings" class="nf-btn nf-subtle-btn" type="button" title="Reader settings">Aa</button>
+      </div>
+
+      <div id="chapter-picker-panel" class="chapter-picker hidden">
+        <select id="chapter-select" aria-label="Select chapter"></select>
       </div>
 
       <div id="reader-settings" class="reader-settings hidden">
@@ -66,15 +70,19 @@
         <button data-theme="dark" type="button">Dark</button>
         <button id="font-dec" type="button">A-</button>
         <button id="font-inc" type="button">A+</button>
-        <button id="font-toggle" type="button">Serif / Sans</button>
+        <button id="font-toggle" type="button">Sans / Serif</button>
+        <button id="line-height-toggle" type="button">Spacing</button>
       </div>
 
       <article id="reader-body" class="reader-body"></article>
 
-      <div class="reader-nav">
-        <button id="prev-bottom" type="button">← Prev</button>
-        <button id="next-bottom" type="button">Next →</button>
+      <div class="reader-nav reader-nav-bottom">
+        <button id="prev-bottom" class="nf-btn" type="button">&#8249; Prev Chapter</button>
+        <button id="toggle-chapters-bottom" class="nf-btn nf-icon-btn" type="button" aria-label="Chapter list" title="Chapter list">&#9776;</button>
+        <button id="next-bottom" class="nf-btn" type="button">Next Chapter &#8250;</button>
       </div>
+
+      <button id="scroll-top-btn" class="scroll-top-btn hidden" type="button" aria-label="Scroll to top" title="Back to top">&#9650;</button>
     </section>
   </main>
 

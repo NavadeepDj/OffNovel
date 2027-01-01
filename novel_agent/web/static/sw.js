@@ -1,4 +1,4 @@
-const CACHE_NAME = "novel-voice-reader-v1";
+const CACHE_NAME = "novel-voice-reader-v3";
 const SHELL_ASSETS = [
   "/",
   "/manifest.json",

@@ -120,16 +120,16 @@ export async function loadReaderSettings() {
       resolve(
         req.result || {
           id: "reader",
-          theme: "dark",
-          fontSize: 18,
-          fontFamily: "serif",
-          lineHeight: 1.75,
+          theme: "light",
+          fontSize: 19,
+          fontFamily: "sans",
+          lineHeight: 1.7,
           positions: {},
         }
       );
     };
     req.onerror = () =>
-      resolve({ id: "reader", theme: "dark", fontSize: 18, fontFamily: "serif", lineHeight: 1.75, positions: {} });
+      resolve({ id: "reader", theme: "light", fontSize: 19, fontFamily: "sans", lineHeight: 1.7, positions: {} });
   });
 }
 

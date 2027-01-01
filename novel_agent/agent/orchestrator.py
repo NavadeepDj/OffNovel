@@ -161,13 +161,21 @@ class VoiceAgent:
 
         start_ch = max(1, int(match.group(1)))
         count = max(1, min(int(match.group(2)), 100))
-        slug_override = match.group(3)
+        slug_override = match.group(3).lower() if match.group(3) else None
 
-        novel = (
-            await self._storage.get_novel(slug_override)
-            if slug_override
-            else await self._storage.get_active_novel()
-        )
+        if slug_override:
+            novel = await self._storage.get_novel(slug_override)
+            if novel is None:
+                base_url = getattr(self._scraper, "_base_url", "https://novelfull.com").rstrip("/")
+                novel = await self._storage.upsert_novel(
+                    slug=slug_override,
+                    title=slug_override.replace("-", " ").title(),
+                    url=f"{base_url}/{slug_override}.html",
+                )
+                await self._storage.set_active_novel(slug_override)
+        else:
+            novel = await self._storage.get_active_novel()
+
         if novel is None:
             return AgentResult(
                 reply="No active novel is set yet. Search or select a novel first.",
@@ -293,7 +301,7 @@ class VoiceAgent:
                 for o in raw_opts
                 if "label" in o and "value" in o
             ]
-            self._remember(transcript or user_text, question)
+            self._remember(transcript or user_text or "(voice request)", question)
             return None, AgentResult(
                 reply=question,
                 provider=provider_used,
@@ -321,9 +329,9 @@ class VoiceAgent:
             return record.to_dict(), None
 
         if name == "download_chapters":
-            slug = str(args["novel_slug"])
+            slug = str(args["novel_slug"]).lower()
             start_ch = max(1, int(args["start_chapter"]))
-            count = max(1, int(args["count"]))
+            count = min(max(1, int(args["count"])), 100)
             confirmed = bool(args.get("confirmed", False))
 
             if count > self._max_auto_batch and not confirmed:
@@ -338,7 +346,7 @@ class VoiceAgent:
                     ),
                     ChoiceOption(label="Cancel", value="Cancel download"),
                 ]
-                self._remember(transcript or user_text, question)
+                self._remember(transcript or user_text or "(voice request)", question)
                 return None, AgentResult(
                     reply=question,
                     provider=provider_used,
@@ -387,21 +395,22 @@ class VoiceAgent:
         downloaded_novel: NovelRecord | None = None
 
         for step in range(self._max_steps):
+            pass_audio = audio_bytes is not None and transcript is None
             turn = await self._router.run_turn(
                 system_prompt=system_prompt,
                 messages=messages,
                 tools=TOOLS_SCHEMA,
-                audio_bytes=audio_bytes if step == 0 else None,
-                audio_mime=audio_mime if step == 0 else None,
+                audio_bytes=audio_bytes if pass_audio else None,
+                audio_mime=audio_mime if pass_audio else None,
             )
             provider_used = turn.provider_used
-            if step == 0 and turn.transcript:
+            if transcript is None and turn.transcript:
                 transcript = turn.transcript
                 messages.append({"role": "user", "content": transcript})
 
             if not turn.tool_calls:
                 reply = turn.reply_text or "Done!"
-                self._remember(transcript or user_text, reply)
+                self._remember(transcript or user_text or "(voice request)", reply)
                 return AgentResult(
                     reply=reply,
                     provider=provider_used,
@@ -470,7 +479,7 @@ class VoiceAgent:
             if downloaded_chapters
             else "I finished the steps, let me know if you need anything else."
         )
-        self._remember(transcript or user_text, fallback_reply)
+        self._remember(transcript or user_text or "(voice request)", fallback_reply)
         return AgentResult(
             reply=fallback_reply,
             provider=provider_used,

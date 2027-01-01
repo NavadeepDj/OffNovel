@@ -5,6 +5,7 @@ const SHELL_ASSETS = [
   "/static/styles.css",
   "/static/db.js",
   "/static/app.js",
+  "/static/icon.svg",
 ];
 
 self.addEventListener("install", (event) => {

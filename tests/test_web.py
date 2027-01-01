@@ -175,3 +175,27 @@ def test_voice_and_chat_input_validation():
 
         empty_chat = client.post("/api/chat", json={"text": "   "})
         assert empty_chat.status_code == 400
+
+
+def test_progress_is_monotonic_and_rejects_negative_chapters():
+    client, storage = _make_client(passcode="")
+    with client:
+        client.portal.call(
+            storage.upsert_novel,
+            "shadow-slave",
+            "Shadow Slave",
+            "https://novelfull.com/shadow-slave.html",
+            130,
+        )
+        client.portal.call(storage.set_active_novel, "shadow-slave")
+
+        earlier = client.post("/api/progress", json={"slug": "shadow-slave", "last_chapter": 121})
+        assert earlier.status_code == 200
+        assert earlier.json()["novel"]["last_chapter"] == 130
+
+        higher = client.post("/api/progress", json={"slug": "shadow-slave", "last_chapter": 135})
+        assert higher.status_code == 200
+        assert higher.json()["novel"]["last_chapter"] == 135
+
+        negative = client.post("/api/progress", json={"slug": "shadow-slave", "last_chapter": -1})
+        assert negative.status_code == 422

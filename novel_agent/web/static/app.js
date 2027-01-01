@@ -198,6 +198,20 @@ async function refreshOfflineShelf() {
     delBtn.textContent = "Delete";
     delBtn.addEventListener("click", async () => {
       await deleteOfflineNovel(novel.slug);
+      if (readerSettings?.positions && novel.slug in readerSettings.positions) {
+        delete readerSettings.positions[novel.slug];
+        await saveReaderSettings(readerSettings).catch(() => {});
+      }
+      if (currentNovelSlug === novel.slug) {
+        currentNovelSlug = null;
+        currentNovelTitle = "";
+        currentChapters = [];
+        currentIndex = 0;
+        el("reader-novel-title").textContent = "";
+        el("reader-chapter-title").textContent = "";
+        el("reader-body").innerHTML = "";
+        el("chapter-select").innerHTML = "";
+      }
       await refreshOfflineShelf();
     });
 
@@ -235,8 +249,8 @@ async function openNovelInReader(slug, title, preferredChapter = null) {
     select.appendChild(opt);
   });
 
-  renderCurrentChapter(savedPos?.chapter === targetChapter ? savedPos?.scrollY || 0 : 0);
   showTab("reader");
+  renderCurrentChapter(savedPos?.chapter === targetChapter ? savedPos?.scrollY || 0 : 0);
 }
 
 function renderCurrentChapter(scrollY = 0) {

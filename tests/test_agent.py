@@ -19,10 +19,12 @@ class StubRouter:
         self._turns = list(turns)
         self.calls = 0
         self.recorded_messages: list[list[dict]] = []
+        self.recorded_audio: list[tuple[bytes | None, str | None]] = []
 
     async def run_turn(self, system_prompt, messages, tools, audio_bytes=None, audio_mime=None):
         self.calls += 1
         self.recorded_messages.append(copy.deepcopy(messages))
+        self.recorded_audio.append((audio_bytes, audio_mime))
         return self._turns.pop(0)
 
 
@@ -323,4 +325,97 @@ async def test_agent_remembers_confirmation_prompt_in_subsequent_turn():
         for m in followup_messages
     )
     assert followup_messages[-1] == {"role": "user", "content": "Cancel"}
+    await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_agent_passes_audio_on_subsequent_steps_when_transcript_is_none():
+    storage = StorageRepository("sqlite:///:memory:")
+    await storage.init()
+
+    router = StubRouter(
+        [
+            ModelTurn(
+                provider_used="gemini",
+                transcript=None,
+                tool_calls=[ToolCall(id="g0", name="search_novel", arguments={"query": "Shadow Slave"})],
+            ),
+            ModelTurn(
+                provider_used="gemini",
+                transcript=None,
+                reply_text="Found Shadow Slave!",
+            ),
+        ]
+    )
+
+    agent = VoiceAgent(router=router, scraper=StubScraper(), storage=storage)
+    result = await agent.handle_voice(b"native-audio", "audio/webm")
+
+    assert result.reply == "Found Shadow Slave!"
+    assert router.calls == 2
+    assert router.recorded_audio[0] == (b"native-audio", "audio/webm")
+    assert router.recorded_audio[1] == (b"native-audio", "audio/webm")
+    assert agent._recent_messages[-2] == {"role": "user", "content": "(voice request)"}
+    assert agent._recent_messages[-1] == {"role": "assistant", "content": "Found Shadow Slave!"}
+    await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_agent_direct_download_auto_upserts_unpersisted_novel_and_normalizes_slug():
+    storage = StorageRepository("sqlite:///:memory:")
+    await storage.init()
+
+    agent = VoiceAgent(router=StubRouter([]), scraper=StubScraper(), storage=storage)
+    result = await agent.handle_text("/download 1 40 New-Novel")
+
+    assert result.provider == "direct"
+    assert len(result.chapters) == 40
+    assert result.novel is not None
+    assert result.novel.slug == "new-novel"
+    assert result.novel.title == "New Novel"
+    assert result.novel.last_chapter == 40
+
+    active = await storage.get_active_novel()
+    assert active is not None
+    assert active.slug == "new-novel"
+    await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_agent_download_chapters_clamps_confirmed_count_to_100():
+    storage = StorageRepository("sqlite:///:memory:")
+    await storage.init()
+    await storage.upsert_novel("shadow-slave", "Shadow Slave", "https://novelfull.com/shadow-slave.html", 1)
+    await storage.set_active_novel("shadow-slave")
+
+    router = StubRouter(
+        [
+            ModelTurn(
+                provider_used="gemini",
+                tool_calls=[
+                    ToolCall(
+                        id="c1",
+                        name="download_chapters",
+                        arguments={
+                            "novel_slug": "shadow-slave",
+                            "start_chapter": 2,
+                            "count": 500,
+                            "confirmed": True,
+                        },
+                    )
+                ],
+            ),
+            ModelTurn(
+                provider_used="gemini",
+                reply_text="Downloaded 100 chapters.",
+            ),
+        ]
+    )
+
+    agent = VoiceAgent(router=router, scraper=StubScraper(), storage=storage)
+    result = await agent.handle_text("Download 500 chapters confirmed")
+
+    assert len(result.chapters) == 100
+    assert result.chapters[0].number == 2
+    assert result.chapters[-1].number == 101
     await storage.close()

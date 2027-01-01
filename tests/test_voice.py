@@ -212,3 +212,65 @@ async def test_openai_compatible_provider_transcribes_and_calls_tool():
     assert turn.transcript == "download 5 chapters"
     assert len(turn.tool_calls) == 1
     assert turn.tool_calls[0] == ToolCall(id="call_1", name="download_chapters", arguments={"count": 5})
+
+
+@pytest.mark.asyncio
+async def test_gemini_provider_preserves_tool_calls_and_places_audio_before_tool_step():
+    provider = GeminiVoiceProvider(api_key="test-key", model="gemini-3.5-flash-lite")
+    captured = {}
+
+    class FakeModels:
+        def generate_content(self, *, model, contents, config):
+            captured["contents"] = contents
+            return SimpleNamespace(function_calls=None, text="Downloaded Shadow Slave!")
+
+    provider._client = SimpleNamespace(models=FakeModels())
+
+    messages = [
+        {"role": "user", "content": "Earlier message"},
+        {"role": "assistant", "content": "Earlier reply"},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "gemini-call-0",
+                    "type": "function",
+                    "function": {"name": "search_novel", "arguments": '{"query": "Shadow Slave"}'},
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "gemini-call-0",
+            "name": "search_novel",
+            "content": '[{"slug": "shadow-slave"}]',
+        },
+    ]
+
+    turn = await provider.run_turn(
+        system_prompt="sys",
+        messages=messages,
+        tools=[],
+        audio_bytes=b"voice-payload",
+        audio_mime="audio/webm",
+    )
+
+    assert turn.reply_text == "Downloaded Shadow Slave!"
+    contents = captured["contents"]
+    assert len(contents) == 5
+    # Prior history first
+    assert contents[0].role == "user"
+    assert contents[0].parts[0].text == "Earlier message"
+    assert contents[1].role == "model"
+    assert contents[1].parts[0].text == "Earlier reply"
+    # Current turn audio placed BEFORE assistant tool_calls and tool result
+    assert contents[2].role == "user"
+    assert contents[2].parts[0].inline_data.data == b"voice-payload"
+    # Assistant tool_calls preserved even when content was None
+    assert contents[3].role == "model"
+    assert "[Called tools:" in contents[3].parts[0].text
+    assert "search_novel" in contents[3].parts[0].text
+    # Tool result follows
+    assert contents[4].role == "user"
+    assert "[Tool result for search_novel]:" in contents[4].parts[0].text

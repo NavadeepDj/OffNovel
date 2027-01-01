@@ -73,24 +73,41 @@ class GeminiVoiceProvider:
         ]
         gemini_tools = [types.Tool(function_declarations=declarations)] if declarations else None
 
+        audio_content: Any | None = None
+        if audio_bytes is not None:
+            mime = audio_mime or "audio/webm"
+            audio_content = types.Content(
+                role="user",
+                parts=[
+                    types.Part.from_bytes(data=audio_bytes, mime_type=mime),
+                    types.Part.from_text(
+                        text="Listen to the user's voice request and either call the appropriate tool(s) or reply concisely."
+                    ),
+                ],
+            )
+
         contents: list[Any] = []
+        audio_inserted = False
         for msg in messages:
+            is_current_turn_tool_step = msg["role"] == "tool" or (
+                msg["role"] == "assistant" and bool(msg.get("tool_calls"))
+            )
+            if audio_content is not None and not audio_inserted and is_current_turn_tool_step:
+                contents.append(audio_content)
+                audio_inserted = True
+
             role = "user" if msg["role"] in ("user", "tool") else "model"
             text = msg.get("content") or ""
             if msg["role"] == "tool":
                 text = f"[Tool result for {msg.get('name', 'tool')}]: {text}"
+            elif msg["role"] == "assistant" and msg.get("tool_calls"):
+                calls_text = f"[Called tools: {json.dumps(msg['tool_calls'])}]"
+                text = f"{text}\n{calls_text}" if text else calls_text
             if text:
                 contents.append(types.Content(role=role, parts=[types.Part.from_text(text=text)]))
 
-        if audio_bytes is not None:
-            mime = audio_mime or "audio/webm"
-            audio_parts = [
-                types.Part.from_bytes(data=audio_bytes, mime_type=mime),
-                types.Part.from_text(
-                    text="Listen to the user's voice request and either call the appropriate tool(s) or reply concisely."
-                ),
-            ]
-            contents.append(types.Content(role="user", parts=audio_parts))
+        if audio_content is not None and not audio_inserted:
+            contents.append(audio_content)
 
         try:
             response = await asyncio.to_thread(

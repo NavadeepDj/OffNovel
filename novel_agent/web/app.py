@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from novel_agent.agent.orchestrator import VoiceAgent
 from novel_agent.config import Settings, load_settings
@@ -44,7 +44,7 @@ class ProgressPayload(BaseModel):
     """Request body for updating a novel's reading progress."""
 
     slug: str
-    last_chapter: int
+    last_chapter: int = Field(ge=0)
 
 
 def _ndjson_line(payload: dict[str, Any]) -> str:
@@ -129,7 +129,11 @@ def create_app(
 
     @app.post("/api/progress", dependencies=[Depends(require_auth)])
     async def save_progress(payload: ProgressPayload) -> dict[str, Any]:
-        updated = await repo.update_progress(payload.slug, payload.last_chapter)
+        existing = await repo.get_novel(payload.slug)
+        if existing is None:
+            raise HTTPException(status_code=404, detail="Novel not found")
+        new_chapter = max(existing.last_chapter, payload.last_chapter)
+        updated = await repo.update_progress(payload.slug, new_chapter)
         if updated is None:
             raise HTTPException(status_code=404, detail="Novel not found")
         return {"novel": updated.to_dict()}
@@ -157,11 +161,13 @@ def create_app(
                     break
                 yield _ndjson_line(item)
         finally:
-            await task
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     @app.post("/api/voice", dependencies=[Depends(require_auth)])
     async def post_voice(audio: UploadFile = File(...)) -> StreamingResponse:
-        audio_bytes = await audio.read()
+        audio_bytes = await audio.read(cfg.max_audio_bytes + 1)
         if not audio_bytes:
             raise HTTPException(status_code=400, detail="Empty audio upload")
         if len(audio_bytes) > cfg.max_audio_bytes:

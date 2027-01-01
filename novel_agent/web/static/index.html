@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Novel Voice Reader</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body class="theme-dark">
+  <header class="topbar">
+    <div class="brand">Novel Voice Reader</div>
+    <nav class="tabs">
+      <button id="tab-home" class="primary" type="button">Voice &amp; Library</button>
+      <button id="tab-reader" type="button">Reader</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <section id="auth-view" class="auth-card hidden">
+      <h2>Enter Passcode</h2>
+      <p class="novel-meta">Sign in once on this device to use the voice agent.</p>
+      <form id="login-form" class="chat-form">
+        <input id="passcode-input" type="password" placeholder="Passcode" required />
+        <button class="primary" type="submit">Unlock</button>
+      </form>
+      <p id="auth-error" class="novel-meta"></p>
+    </section>
+
+    <section id="home-view">
+      <div class="voice-card">
+        <div class="mic-area">
+          <button id="mic-btn" class="mic-btn" type="button" aria-label="Record voice command">🎙️</button>
+          <span id="mic-hint" class="novel-meta">Tap to speak (e.g. "Download next 10 chapters")</span>
+        </div>
+        <div id="status-box" class="status-box">Ready. Offline chapters stay saved on your phone.</div>
+        <div id="choices-box" class="choices"></div>
+        <form id="chat-form" class="chat-form">
+          <input id="chat-input" type="text" placeholder="Or type a command (/download 121 10)..." />
+          <button class="primary" type="submit">Send</button>
+        </form>
+      </div>
+
+      <div class="shelf-card">
+        <h3>Offline Library (Saved on Device)</h3>
+        <div id="offline-shelf"></div>
+      </div>
+    </section>
+
+    <section id="reader-view" class="hidden">
+      <div class="reader-header">
+        <h2 id="reader-novel-title">No Novel Selected</h2>
+        <div id="reader-chapter-title" class="novel-meta"></div>
+      </div>
+
+      <div class="reader-nav">
+        <button id="prev-top" type="button">← Prev</button>
+        <select id="chapter-select"></select>
+        <button id="next-top" type="button">Next →</button>
+        <button id="toggle-settings" type="button">Aa</button>
+      </div>
+
+      <div id="reader-settings" class="reader-settings hidden">
+        <button data-theme="light" type="button">Light</button>
+        <button data-theme="sepia" type="button">Sepia</button>
+        <button data-theme="dark" type="button">Dark</button>
+        <button id="font-dec" type="button">A-</button>
+        <button id="font-inc" type="button">A+</button>
+        <button id="font-toggle" type="button">Serif / Sans</button>
+      </div>
+
+      <article id="reader-body" class="reader-body"></article>
+
+      <div class="reader-nav">
+        <button id="prev-bottom" type="button">← Prev</button>
+        <button id="next-bottom" type="button">Next →</button>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+{
+  "name": "Novel Voice Reader",
+  "short_name": "NovelVoice",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#16181d",
+  "theme_color": "#16181d",
+  "description": "Voice agent to download NovelFull chapters for offline reading"
+}

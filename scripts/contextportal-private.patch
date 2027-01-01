@@ -1,0 +1,152 @@
+--- a/backend/app/cli.py
++++ b/backend/app/cli.py
+@@ -66,17 +66,25 @@
+     print("You can now ask your AI agent to fetch authenticated resources.")
+
+
+-def run_fetch(url: str) -> None:
++def run_fetch(url: str, *, raw_html: bool = False) -> None:
+     """Fetch a URL directly from the CLI (useful for testing without an agent)."""
+     from app.core.retriever import FetchError, get_context
+
+     print("Fetching context...", file=sys.stderr)
+
+     try:
+-        result = asyncio.run(get_context(url))
++        options = {"raw_html": True} if raw_html else {}
++        result = asyncio.run(get_context(url, **options))
+     except FetchError as exc:
+         print(f"{exc.code}: {exc}", file=sys.stderr)
+         sys.exit(1)
++
++    if raw_html:
++        if result.content_type != "text/html":
++            print("unsupported_content: The requested page did not return HTML.", file=sys.stderr)
++            sys.exit(1)
++        print(result.content)
++        return
+
+     print("=" * 80)
+     print(f"Title: {result.title}")
+@@ -187,6 +195,12 @@
+         "fetch", help="Test retrieval of a URL directly from the CLI."
+     )
+     fetch_parser.add_argument("url", type=str, help="The URL to fetch.")
++    fetch_parser.add_argument(
++        "--format",
++        choices=("markdown", "html"),
++        default="markdown",
++        help="Output format. HTML preserves the entire page document.",
++    )
+
+     # Search Command (SerpApi)
+     search_parser = subparsers.add_parser(
+@@ -247,7 +261,8 @@
+     elif args.command == "login":
+         run_login(args.url_flag or args.url)
+     elif args.command == "fetch":
+-        run_fetch(args.url)
++        options = {"raw_html": True} if args.format == "html" else {}
++        run_fetch(args.url, **options)
+     elif args.command == "search":
+         run_search(args.query, engine=args.engine, num_results=args.num_results)
+     elif args.command == "setup":
+--- a/backend/app/core/retriever.py
++++ b/backend/app/core/retriever.py
+@@ -342,7 +342,7 @@
+         return None
+
+
+-async def _fetch_public(url: str) -> ContextResult | None:
++async def _fetch_public(url: str, *, raw_html: bool = False) -> ContextResult | None:
+     headers = {"User-Agent": USER_AGENT}
+     try:
+         async with httpx.AsyncClient(
+@@ -416,6 +416,15 @@
+                 if any(marker in raw_lower for marker in SPA_MARKERS):
+                     logger.info("SPA shell markers detected in public fetch.")
+                     return None
++
++                if raw_html and response.text.strip():
++                    return ContextResult(
++                        url=final_url,
++                        content=response.text,
++                        content_type="text/html",
++                        retrieval_method="http",
++                        authenticated=False,
++                    )
+
+                 extraction = _extract_document(response.text, final_url)
+
+@@ -625,24 +634,34 @@
+     return result
+
+
+-def _fetch_authenticated_sync(url: str) -> ContextResult:
++def _fetch_authenticated_sync(url: str, *, raw_html: bool = False) -> ContextResult:
+     with open_browser_page(url) as (page, challenged):
++        if raw_html:
++            return ContextResult(
++                url=page.url,
++                content=page.content(),
++                content_type="text/html",
++                retrieval_method="browser",
++                authenticated=True if challenged else None,
++            )
+         result = extract_browser_context(page, challenged)
+         if not result.content:
+             raise FetchError()
+         return result
+
+
+-async def fetch_authenticated(url: str) -> ContextResult:
++async def fetch_authenticated(url: str, *, raw_html: bool = False) -> ContextResult:
+     """Runs Playwright in a background thread to avoid Windows asyncio issues."""
+-    return await asyncio.to_thread(_fetch_authenticated_sync, url)
+-
+-
+-async def get_context(url: str) -> ContextResult:
++    options = {"raw_html": True} if raw_html else {}
++    return await asyncio.to_thread(_fetch_authenticated_sync, url, **options)
++
++
++async def get_context(url: str, *, raw_html: bool = False) -> ContextResult:
+     """Main entrypoint: tries public fetch, falls back to authenticated fetch."""
++    options = {"raw_html": True} if raw_html else {}
+     public_challenge = False
+     try:
+-        public_result = await _fetch_public(url)
++        public_result = await _fetch_public(url, **options)
+         if public_result is not None:
+             return public_result
+     except AuthenticationRequiredError:
+@@ -650,7 +669,7 @@
+
+     logger.info("Trying the saved browser session.")
+     try:
+-        result = await fetch_authenticated(url)
++        result = await fetch_authenticated(url, **options)
+         if public_challenge and _same_origin(result.url, url):
+             result.authenticated = True
+         return result
+--- a/backend/pyproject.toml
++++ b/backend/pyproject.toml
+@@ -1,6 +1,6 @@
+ [project]
+ name = "contextportal"
+-version = "0.7.0"
++version = "0.7.0+novel.1"
+ description = "The authenticated fetch layer for AI agents."
+ readme = "README.md"
+ requires-python = ">=3.12"
+--- a/backend/app/__init__.py
++++ b/backend/app/__init__.py
+@@ -2,7 +2,7 @@
+
+ from importlib.metadata import PackageNotFoundError, version
+
+-__version__ = "0.7.0"
++__version__ = "0.7.0+novel.1"
+
+
+ def get_current_version() -> str:

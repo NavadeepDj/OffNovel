@@ -9,6 +9,17 @@ A personal, offline-first PWA voice agent that downloads web novel chapters from
 - **Offline Reader UI:** Light / Sepia / Dark themes, font size & family toggles, chapter picker, and automatic resume.
 
 ## Local Setup
+
+The novel app uses a private ContextPortal build based on `v0.7.0`. Its `fetch --format html` option preserves chapter and pagination links. Keep this option in the private build for now and revisit a public release if another integration needs the full page HTML.
+
+With `uv` and a ContextPortal checkout containing the `v0.7.0` tag, build and install the private CLI from this repository:
+
+```powershell
+python scripts/build_private_contextportal.py ../ContextPortal
+```
+
+The script saves the wheel under `dist/` and installs it into `dist/contextportal-venv`. The app looks there by default. The global `contextportal` command continues to use its own installation. For other layouts, including containers, install the private wheel in the server environment and set `CONTEXTPORTAL_EXECUTABLE` to the full path of its CLI.
+
 ```bash
 python -m venv .venv
 .venv\Scripts\activate

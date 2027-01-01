@@ -1,24 +1,22 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
+import subprocess
 from collections.abc import Awaitable, Callable
-from urllib.parse import parse_qs, urljoin, urlparse
+from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 
-import httpx
 from bs4 import BeautifulSoup
 
 from novel_agent.models import ChapterContent, ChapterRef, DownloadBatchResult, NovelSearchResult
 
-DEFAULT_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/131.0.0.0 Safari/537.36"
-    ),
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Accept-Language": "en-US,en;q=0.9",
-}
+FETCH_TIMEOUT_SECONDS = 45
+CONTEXTPORTAL_VENV = Path(__file__).resolve().parents[2] / "dist" / "contextportal-venv"
+PRIVATE_CONTEXTPORTAL = CONTEXTPORTAL_VENV / (
+    "Scripts/contextportal.exe" if os.name == "nt" else "bin/contextportal"
+)
 
 WATERMARK_PATTERNS = (
     "if you find any errors",
@@ -36,47 +34,67 @@ def _slug_from_href(href: str) -> str:
 
 
 class NovelFullScraper:
-    """Async scraper for novelfull.com with polite concurrency and retry logic."""
+    """Retrieve and parse NovelFull pages through the ContextPortal CLI."""
 
     def __init__(
         self,
         base_url: str = "https://novelfull.com",
-        client: httpx.AsyncClient | None = None,
         delay_seconds: float = 0.25,
         max_concurrency: int = 3,
         max_retries: int = 3,
+        contextportal_executable: str | None = None,
     ) -> None:
         if max_retries < 1:
             raise ValueError("max_retries must be >= 1")
         if max_concurrency < 1:
             raise ValueError("max_concurrency must be >= 1")
         self.base_url = base_url.rstrip("/")
-        self._owns_client = client is None
-        self._client = client or httpx.AsyncClient(
-            headers=DEFAULT_HEADERS,
-            follow_redirects=True,
-            timeout=httpx.Timeout(20.0),
-        )
         self.delay_seconds = delay_seconds
         self.max_concurrency = max_concurrency
         self.max_retries = max_retries
+        self.contextportal_executable = contextportal_executable or str(PRIVATE_CONTEXTPORTAL)
 
     async def close(self) -> None:
-        """Close the underlying HTTP client when owned by this scraper instance."""
-        if self._owns_client:
-            await self._client.aclose()
+        """Retain the scraper lifecycle interface for existing callers."""
 
     async def _get_html(self, url: str, params: dict[str, str] | None = None) -> str:
+        target = urlparse(url)
+        source = urlparse(self.base_url)
+        if (target.scheme, target.netloc) != (source.scheme, source.netloc):
+            raise ValueError(f"Chapter URL is outside the configured NovelFull origin: {url}")
+        if params:
+            url = f"{url}?{urlencode(params)}"
         last_exc: Exception | None = None
         for attempt in range(self.max_retries):
             try:
-                resp = await self._client.get(url, params=params)
-                resp.raise_for_status()
-                return resp.text
-            except (httpx.HTTPError, httpx.TimeoutException) as exc:
-                last_exc = exc
-                if attempt + 1 < self.max_retries and self.delay_seconds > 0:
-                    await asyncio.sleep(self.delay_seconds * (2**attempt))
+                result = await asyncio.to_thread(
+                    subprocess.run,
+                    [self.contextportal_executable, "fetch", "--format", "html", url],
+                    capture_output=True,
+                    encoding="utf-8",
+                    env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                    timeout=FETCH_TIMEOUT_SECONDS,
+                )
+            except FileNotFoundError as exc:
+                raise RuntimeError(
+                    f"ContextPortal is missing at {self.contextportal_executable}. "
+                    "Build the private CLI or set CONTEXTPORTAL_EXECUTABLE."
+                ) from exc
+            except subprocess.TimeoutExpired:
+                last_exc = RuntimeError(f"ContextPortal timed out fetching {url}")
+            else:
+                output = result.stdout.strip()
+                if result.returncode == 0 and output.startswith("<"):
+                    return output
+                error = result.stderr.strip().splitlines()
+                if result.returncode == 2 and "unrecognized arguments" in result.stderr:
+                    raise RuntimeError("ContextPortal must support `fetch --format html`.")
+                detail = error[-1] if error else f"expected HTML (exit code {result.returncode})"
+                last_exc = RuntimeError(f"ContextPortal could not fetch {url}: {detail}")
+                if detail.startswith(("access_denied:", "authentication_required:")):
+                    raise last_exc
+            if attempt + 1 < self.max_retries and self.delay_seconds > 0:
+                await asyncio.sleep(self.delay_seconds * (2**attempt))
         assert last_exc is not None
         raise last_exc
 

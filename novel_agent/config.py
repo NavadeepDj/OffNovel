@@ -26,6 +26,7 @@ class Settings:
     novelfull_base_url: str
     provider_timeout_seconds: float
     max_audio_bytes: int
+    contextportal_executable: str | None = None
 
     def configured_providers(self) -> list[str]:
         """Return configured AI provider names in fallback priority order."""
@@ -62,4 +63,5 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         novelfull_base_url=source.get("NOVELFULL_BASE_URL", "https://novelfull.com").rstrip("/"),
         provider_timeout_seconds=float(source.get("PROVIDER_TIMEOUT_SECONDS", "20")),
         max_audio_bytes=int(source.get("MAX_AUDIO_BYTES", str(10 * 1024 * 1024))),
+        contextportal_executable=source.get("CONTEXTPORTAL_EXECUTABLE", "").strip() or None,
     )

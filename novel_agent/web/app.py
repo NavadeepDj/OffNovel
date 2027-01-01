@@ -59,7 +59,14 @@ def create_app(
     """Create and configure the FastAPI application instance."""
     cfg = settings or load_settings()
     repo = storage or StorageRepository(cfg.database_url)
-    scraper = NovelFullScraper(base_url=cfg.novelfull_base_url) if agent is None else None
+    scraper = (
+        NovelFullScraper(
+            base_url=cfg.novelfull_base_url,
+            contextportal_executable=cfg.contextportal_executable,
+        )
+        if agent is None
+        else None
+    )
     active_agent = agent or VoiceAgent(
         router=build_voice_router(cfg),
         scraper=scraper,

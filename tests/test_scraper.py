@@ -1,9 +1,10 @@
-import httpx
+import subprocess
+from collections import Counter
+
 import pytest
-import respx
 
 from novel_agent.models import ChapterRef
-from novel_agent.scraper.novelfull import NovelFullScraper
+from novel_agent.scraper.novelfull import PRIVATE_CONTEXTPORTAL, NovelFullScraper
 
 SEARCH_HTML = """
 <html><body>
@@ -55,14 +56,29 @@ CHAPTER_HTML = """
 """
 
 
+@pytest.fixture
+def contextportal(monkeypatch):
+    pages: dict[str, list[tuple[int, str]]] = {}
+    calls: Counter[str] = Counter()
+
+    def run(command, **kwargs):
+        assert command[:4] == [str(PRIVATE_CONTEXTPORTAL), "fetch", "--format", "html"]
+        url = command[4]
+        calls[url] += 1
+        responses = pages[url]
+        code, body = responses.pop(0) if len(responses) > 1 else responses[0]
+        return subprocess.CompletedProcess(command, code, body if code == 0 else "", body if code else "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return pages, calls
+
+
 @pytest.mark.asyncio
-@respx.mock
-async def test_search_novels():
-    respx.get("https://novelfull.com/search", params={"keyword": "shadow"}).mock(
-        return_value=httpx.Response(200, text=SEARCH_HTML)
-    )
+async def test_search_novels(contextportal):
+    pages, _ = contextportal
+    pages["https://novelfull.com/search?keyword=shadow+slave"] = [(0, SEARCH_HTML)]
     scraper = NovelFullScraper(delay_seconds=0)
-    results = await scraper.search_novels("shadow", limit=5)
+    results = await scraper.search_novels("shadow slave", limit=5)
     await scraper.close()
 
     assert len(results) == 2
@@ -73,23 +89,17 @@ async def test_search_novels():
 
 
 @pytest.mark.asyncio
-@respx.mock
-async def test_fetch_chapters_paginated_and_partial_failure():
-    respx.get("https://novelfull.com/shadow-slave.html", params={"page": "1"}).mock(
-        return_value=httpx.Response(200, text=NOVEL_PAGE_1_HTML)
-    )
-    respx.get("https://novelfull.com/shadow-slave.html", params={"page": "2"}).mock(
-        return_value=httpx.Response(200, text=NOVEL_PAGE_2_HTML)
-    )
-    respx.get("https://novelfull.com/shadow-slave/chapter-1-nightmare.html").mock(
-        return_value=httpx.Response(200, text=CHAPTER_HTML)
-    )
-    respx.get("https://novelfull.com/shadow-slave/chapter-2-awakening.html").mock(
-        return_value=httpx.Response(503, text="Service Unavailable")
-    )
-    respx.get("https://novelfull.com/shadow-slave/chapter-3-first-trial.html").mock(
-        return_value=httpx.Response(200, text=CHAPTER_HTML.replace("Chapter 1: Nightmare", "Chapter 3: First Trial"))
-    )
+async def test_fetch_chapters_paginated_and_partial_failure(contextportal):
+    pages, calls = contextportal
+    pages.update({
+        "https://novelfull.com/shadow-slave.html?page=1": [(0, NOVEL_PAGE_1_HTML)],
+        "https://novelfull.com/shadow-slave.html?page=2": [(0, NOVEL_PAGE_2_HTML)],
+        "https://novelfull.com/shadow-slave/chapter-1-nightmare.html": [(0, CHAPTER_HTML)],
+        "https://novelfull.com/shadow-slave/chapter-2-awakening.html": [(1, "retrieval_failed: Service unavailable")],
+        "https://novelfull.com/shadow-slave/chapter-3-first-trial.html": [
+            (0, CHAPTER_HTML.replace("Chapter 1: Nightmare", "Chapter 3: First Trial"))
+        ],
+    })
 
     progress_calls: list[tuple[int, int]] = []
 
@@ -108,6 +118,7 @@ async def test_fetch_chapters_paginated_and_partial_failure():
 
     assert [c.number for c in batch.chapters] == [1, 3]
     assert batch.failed_chapters == [2]
+    assert calls["https://novelfull.com/shadow-slave/chapter-2-awakening.html"] == 2
     assert batch.chapters[0].paragraphs == [
         "Sunny woke up in the cold dark.",
         "The spell whispered softly in his ear.",
@@ -116,17 +127,10 @@ async def test_fetch_chapters_paginated_and_partial_failure():
 
 
 @pytest.mark.asyncio
-@respx.mock
-async def test_get_chapter_list_stops_early_and_search_respects_limit():
-    respx.get("https://novelfull.com/search", params={"keyword": "shadow"}).mock(
-        return_value=httpx.Response(200, text=SEARCH_HTML)
-    )
-    page_1_route = respx.get("https://novelfull.com/shadow-slave.html", params={"page": "1"}).mock(
-        return_value=httpx.Response(200, text=NOVEL_PAGE_1_HTML)
-    )
-    page_2_route = respx.get("https://novelfull.com/shadow-slave.html", params={"page": "2"}).mock(
-        return_value=httpx.Response(200, text=NOVEL_PAGE_2_HTML)
-    )
+async def test_get_chapter_list_stops_early_and_search_respects_limit(contextportal):
+    pages, calls = contextportal
+    pages["https://novelfull.com/search?keyword=shadow"] = [(0, SEARCH_HTML)]
+    pages["https://novelfull.com/shadow-slave.html?page=1"] = [(0, NOVEL_PAGE_1_HTML)]
 
     scraper = NovelFullScraper(delay_seconds=0)
     limited = await scraper.search_novels("shadow", limit=1)
@@ -136,33 +140,29 @@ async def test_get_chapter_list_stops_early_and_search_respects_limit():
     assert len(limited) == 1
     assert limited[0].slug == "shadow-slave"
     assert [r.number for r in refs] == [1, 2]
-    assert page_1_route.call_count == 1
-    assert page_2_route.call_count == 0
+    assert calls["https://novelfull.com/shadow-slave.html?page=1"] == 1
+    assert calls["https://novelfull.com/shadow-slave.html?page=2"] == 0
 
 
 @pytest.mark.asyncio
-@respx.mock
-async def test_fetch_chapter_retries_transient_error_and_rejects_missing_content():
-    retry_route = respx.get("https://novelfull.com/shadow-slave/chapter-1-nightmare.html").mock(
-        side_effect=[
-            httpx.Response(502, text="Bad Gateway"),
-            httpx.Response(200, text=CHAPTER_HTML),
-        ]
-    )
-    respx.get("https://novelfull.com/shadow-slave/chapter-missing.html").mock(
-        return_value=httpx.Response(200, text="<html><body><p>No container</p></body></html>")
-    )
+async def test_fetch_chapter_retries_transient_error_and_rejects_missing_content(contextportal):
+    pages, calls = contextportal
+    chapter_url = "https://novelfull.com/shadow-slave/chapter-1-nightmare.html"
+    pages[chapter_url] = [(1, "retrieval_failed: Bad Gateway"), (0, CHAPTER_HTML)]
+    pages["https://novelfull.com/shadow-slave/chapter-missing.html"] = [
+        (0, "<html><body><p>No container</p></body></html>")
+    ]
 
     scraper = NovelFullScraper(delay_seconds=0, max_retries=2)
     content = await scraper.fetch_chapter(
         ChapterRef(
             number=1,
             title="Chapter 1: Nightmare",
-            url="https://novelfull.com/shadow-slave/chapter-1-nightmare.html",
+            url=chapter_url,
         )
     )
     assert content.title == "Chapter 1: Nightmare"
-    assert retry_route.call_count == 2
+    assert calls[chapter_url] == 2
 
     with pytest.raises(ValueError, match="#chapter-content"):
         await scraper.fetch_chapter(

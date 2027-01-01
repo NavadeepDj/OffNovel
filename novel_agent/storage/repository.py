@@ -106,6 +106,14 @@ class StorageRepository:
                 created_at TEXT NOT NULL
             )
             """,
+            f"""
+            CREATE TABLE IF NOT EXISTS ai_usage_history (
+                id {pk_auto},
+                request_type TEXT NOT NULL,
+                usage_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """,
         ]
         for stmt in statements:
             await self._run(self._exec_sync, stmt)
@@ -117,6 +125,13 @@ class StorageRepository:
                 "INSERT INTO user_state (id, active_novel_slug, pending_context_json, updated_at) VALUES (1, NULL, NULL, ?)",
                 (_utc_now(),),
             )
+
+    async def log_ai_usage(self, request_type: str, usage: dict[str, Any]) -> None:
+        await self._run(
+            self._exec_sync,
+            "INSERT INTO ai_usage_history (request_type, usage_json, created_at) VALUES (?, ?, ?)",
+            (request_type, json.dumps(usage), _utc_now()),
+        )
 
     async def upsert_novel(
         self,

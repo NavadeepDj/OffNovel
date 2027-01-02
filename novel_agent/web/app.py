@@ -3,12 +3,14 @@ from __future__ import annotations
 import asyncio
 import hmac
 import json
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -18,6 +20,7 @@ from novel_agent.config import Settings, load_settings
 from novel_agent.scraper.novelfull import NovelFullScraper
 from novel_agent.storage.repository import StorageRepository
 from novel_agent.voice.router import build_voice_router
+from novel_agent.voice.usage import ProviderUsage, request_usage
 from novel_agent.web.auth import (
     SESSION_COOKIE_NAME,
     SESSION_MAX_AGE_SECONDS,
@@ -26,6 +29,7 @@ from novel_agent.web.auth import (
 )
 
 STATIC_DIR = Path(__file__).parent / "static"
+logger = logging.getLogger(__name__)
 
 
 class LoginPayload(BaseModel):
@@ -145,20 +149,42 @@ def create_app(
             raise HTTPException(status_code=404, detail="Novel not found")
         return {"novel": updated.to_dict()}
 
-    async def _stream_agent_call(coro_factory: Any) -> AsyncIterator[str]:
+    async def _stream_agent_call(
+        coro_factory: Any, request_type: str, recording_seconds: float | None = None
+    ) -> AsyncIterator[str]:
         queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
 
         async def on_status(text: str) -> None:
             await queue.put({"type": "status", "text": text})
 
         async def runner() -> None:
+            calls: list[ProviderUsage] = []
+            context_token = request_usage.set(calls)
+            payload = None
             try:
                 result = await coro_factory(on_status)
-                await queue.put(result.to_dict())
+                payload = result.to_dict()
             except Exception as exc:
-                await queue.put({"type": "error", "message": str(exc)})
+                payload = {"type": "error", "message": str(exc)}
             finally:
-                await queue.put(None)
+                request_usage.reset(context_token)
+                known_tokens = sum(call.total_tokens or 0 for call in calls)
+                unknown_calls = sum(call.total_tokens is None for call in calls)
+                usage = {
+                    "known_tokens": known_tokens,
+                    "unknown_calls": unknown_calls,
+                    "recording_seconds": recording_seconds,
+                    "calls": [asdict(call) for call in calls],
+                }
+                try:
+                    await repo.log_ai_usage(request_type, usage)
+                except Exception:
+                    logger.exception("Could not save AI usage")
+                finally:
+                    if payload is not None:
+                        payload["usage"] = usage
+                        queue.put_nowait(payload)
+                    queue.put_nowait(None)
 
         task = asyncio.create_task(runner())
         try:
@@ -173,7 +199,10 @@ def create_app(
             await asyncio.gather(task, return_exceptions=True)
 
     @app.post("/api/voice", dependencies=[Depends(require_auth)])
-    async def post_voice(audio: UploadFile = File(...)) -> StreamingResponse:
+    async def post_voice(
+        audio: UploadFile = File(...),
+        recording_seconds: float | None = Form(default=None, ge=0, allow_inf_nan=False),
+    ) -> StreamingResponse:
         audio_bytes = await audio.read(cfg.max_audio_bytes + 1)
         if not audio_bytes:
             raise HTTPException(status_code=400, detail="Empty audio upload")
@@ -181,7 +210,11 @@ def create_app(
             raise HTTPException(status_code=413, detail="Audio file exceeds maximum allowed size")
         mime = audio.content_type or "audio/webm"
         return StreamingResponse(
-            _stream_agent_call(lambda on_status: active_agent.handle_voice(audio_bytes, mime, on_status=on_status)),
+            _stream_agent_call(
+                lambda on_status: active_agent.handle_voice(audio_bytes, mime, on_status=on_status),
+                "voice",
+                recording_seconds,
+            ),
             media_type="application/x-ndjson",
         )
 
@@ -191,7 +224,7 @@ def create_app(
         if not text:
             raise HTTPException(status_code=400, detail="Empty message")
         return StreamingResponse(
-            _stream_agent_call(lambda on_status: active_agent.handle_text(text, on_status=on_status)),
+            _stream_agent_call(lambda on_status: active_agent.handle_text(text, on_status=on_status), "chat"),
             media_type="application/x-ndjson",
         )
 

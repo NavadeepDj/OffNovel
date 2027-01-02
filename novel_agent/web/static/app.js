@@ -74,10 +74,10 @@ async function readNdjsonStream(response) {
       if (evt.type === "status") {
         setStatus(evt.text);
       } else if (evt.type === "error") {
-        setStatus(`Error: ${evt.message}`);
+        setStatus(`Error: ${evt.message}${formatUsage(evt.usage)}`);
       } else if (evt.type === "result") {
         const providerTag = evt.provider ? ` (${evt.provider})` : "";
-        setStatus(`${evt.reply}${providerTag}`);
+        setStatus(`${evt.reply}${providerTag}${formatUsage(evt.usage)}`);
         renderChoices(evt.choices);
         if (evt.novel && evt.chapters && evt.chapters.length > 0) {
           await saveNovelAndChapters(evt.novel, evt.chapters);
@@ -87,6 +87,15 @@ async function readNdjsonStream(response) {
       }
     }
   }
+}
+
+function formatUsage(usage) {
+  if (!usage) return "";
+  const count = usage.known_tokens.toLocaleString();
+  if (usage.unknown_calls === 0) return ` · AI usage: ${count} tokens`;
+  const unreported = `${usage.unknown_calls} unreported call(s)`;
+  const known = usage.calls.some((call) => call.total_tokens !== null);
+  return known ? ` · AI usage: ${count} reported tokens, ${unreported}` : ` · AI usage: ${unreported}`;
 }
 
 async function sendTextCommand(text) {
@@ -108,7 +117,7 @@ async function sendTextCommand(text) {
   }
 }
 
-async function sendVoiceBlob(blob, mimeType) {
+async function sendVoiceBlob(blob, mimeType, recordingSeconds) {
   if (!navigator.onLine) {
     setStatus("You are offline — open a saved novel from your Offline Library below.");
     return;
@@ -119,6 +128,7 @@ async function sendVoiceBlob(blob, mimeType) {
     const form = new FormData();
     const ext = mimeType.includes("mp4") ? "mp4" : "webm";
     form.append("audio", blob, `voice.${ext}`);
+    form.append("recording_seconds", String(recordingSeconds));
     const resp = await fetch("/api/voice", { method: "POST", body: form });
     await readNdjsonStream(resp);
   } catch (err) {
@@ -148,11 +158,13 @@ async function toggleRecording() {
     mediaRecorder.ondataavailable = (e) => {
       if (e.data.size > 0) audioChunks.push(e.data);
     };
+    const recordingStarted = performance.now();
     mediaRecorder.onstop = async () => {
+      const recordingSeconds = (performance.now() - recordingStarted) / 1000;
       stream.getTracks().forEach((t) => t.stop());
       const blob = new Blob(audioChunks, { type: mimeType });
       el("mic-hint").textContent = 'Tap to speak (e.g. "Download next 10 chapters")';
-      await sendVoiceBlob(blob, mimeType);
+      await sendVoiceBlob(blob, mimeType, recordingSeconds);
     };
     mediaRecorder.start();
     micBtn.classList.add("recording");

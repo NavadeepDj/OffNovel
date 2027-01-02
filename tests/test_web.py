@@ -1,17 +1,28 @@
 import json
 import time
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
 from novel_agent.config import load_settings
 from novel_agent.models import AgentResult, ChapterContent, NovelRecord
 from novel_agent.storage.repository import StorageRepository
+from novel_agent.voice.usage import track_call
 from novel_agent.web.app import create_app
 from novel_agent.web.auth import create_session_token, verify_session_token
 
 
 class FakeAgent:
     async def handle_voice(self, audio_bytes, audio_mime, on_status=None):
+        try:
+            with track_call("groq", "transcription-model", "transcription"):
+                raise TimeoutError
+        except TimeoutError:
+            pass
+        with track_call("gemini", "audio-model", "audio_generation") as usage:
+            usage.record_tokens(
+                SimpleNamespace(prompt=100, output=20, total=130), "prompt", "output", "total"
+            )
         if on_status:
             await on_status("Listening...")
             await on_status("Downloading Shadow Slave Ch. 1–1 (1/1)...")
@@ -119,6 +130,7 @@ def test_voice_ndjson_streaming_and_progress_sync():
         resp = client.post(
             "/api/voice",
             files={"audio": ("voice.webm", b"fake-webm-bytes", "audio/webm")},
+            data={"recording_seconds": "2.5"},
         )
         assert resp.status_code == 200
         assert "application/x-ndjson" in resp.headers["content-type"]
@@ -127,14 +139,27 @@ def test_voice_ndjson_streaming_and_progress_sync():
         assert events[0] == {"type": "status", "text": "Listening..."}
         assert events[-1]["type"] == "result"
         assert events[-1]["chapters"][0]["title"] == "Chapter 1"
+        usage = events[-1]["usage"]
+        assert usage["known_tokens"] == 130
+        assert usage["unknown_calls"] == 1
+        assert usage["recording_seconds"] == 2.5
+        assert [call["succeeded"] for call in usage["calls"]] == [False, True]
+        row = client.portal.call(
+            storage._run, storage._exec_sync,
+            "SELECT usage_json FROM ai_usage_history WHERE request_type = ?", ("voice",), "one"
+        )
+        assert json.loads(row["usage_json"]) == usage
 
         chat_resp = client.post("/api/chat", json={"text": "hello"})
         chat_events = [json.loads(line) for line in chat_resp.text.strip().splitlines()]
         assert chat_events[-1]["reply"] == "Echo: hello"
+        assert chat_events[-1]["usage"]["known_tokens"] == 0
+        assert chat_events[-1]["usage"]["unknown_calls"] == 0
 
         err_resp = client.post("/api/chat", json={"text": "boom"})
         err_events = [json.loads(line) for line in err_resp.text.strip().splitlines()]
-        assert err_events[-1] == {"type": "error", "message": "Simulated agent failure"}
+        assert err_events[-1]["type"] == "error"
+        assert err_events[-1]["message"] == "Simulated agent failure"
 
         missing = client.post("/api/progress", json={"slug": "missing-novel", "last_chapter": 5})
         assert missing.status_code == 404

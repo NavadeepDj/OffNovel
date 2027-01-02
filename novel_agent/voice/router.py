@@ -7,6 +7,7 @@ from typing import Any, Protocol
 
 from novel_agent.config import Settings
 from novel_agent.models import ModelTurn, ToolCall
+from novel_agent.voice.usage import track_call
 
 
 class ProviderUnavailableError(Exception):
@@ -110,16 +111,22 @@ class GeminiVoiceProvider:
             contents.append(audio_content)
 
         try:
-            response = await asyncio.to_thread(
-                self._client.models.generate_content,
-                model=self._model,
-                contents=contents,
-                config=types.GenerateContentConfig(
-                    system_instruction=system_prompt,
-                    tools=gemini_tools,
-                    temperature=0.1,
-                ),
-            )
+            operation = "audio_generation" if audio_bytes is not None else "generation"
+            with track_call(self.name, self._model, operation) as usage:
+                response = await asyncio.to_thread(
+                    self._client.models.generate_content,
+                    model=self._model,
+                    contents=contents,
+                    config=types.GenerateContentConfig(
+                        system_instruction=system_prompt,
+                        tools=gemini_tools,
+                        temperature=0.1,
+                    ),
+                )
+                usage.record_tokens(
+                    getattr(response, "usage_metadata", None),
+                    "prompt_token_count", "candidates_token_count", "total_token_count",
+                )
         except Exception as exc:
             raise ProviderUnavailableError(f"Gemini error: {exc}") from exc
 
@@ -169,10 +176,14 @@ class OpenAICompatibleVoiceProvider:
         buf = io.BytesIO(audio_bytes)
         buf.name = f"voice.{ext}"
         try:
-            result = await self._client.audio.transcriptions.create(
-                model=self._stt_model,
-                file=buf,
-            )
+            with track_call(self.name, self._stt_model, "transcription") as usage:
+                result = await self._client.audio.transcriptions.create(
+                    model=self._stt_model,
+                    file=buf,
+                )
+                metadata = getattr(result, "usage", None)
+                usage.record_tokens(metadata, "input_tokens", "output_tokens", "total_tokens")
+                usage.audio_seconds = getattr(metadata, "seconds", None)
             return (result.text or "").strip()
         except Exception as exc:
             raise ProviderUnavailableError(f"{self.name} STT error: {exc}") from exc
@@ -201,7 +212,12 @@ class OpenAICompatibleVoiceProvider:
             }
             if tools:
                 kwargs["tools"] = tools
-            completion = await self._client.chat.completions.create(**kwargs)
+            with track_call(self.name, self._llm_model, "generation") as usage:
+                completion = await self._client.chat.completions.create(**kwargs)
+                usage.record_tokens(
+                    getattr(completion, "usage", None),
+                    "prompt_tokens", "completion_tokens", "total_tokens",
+                )
         except Exception as exc:
             raise ProviderUnavailableError(f"{self.name} LLM error: {exc}") from exc
 

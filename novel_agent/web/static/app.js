@@ -238,7 +238,10 @@ function applyReaderSettings() {
   const body = el("reader-body");
   body.style.fontSize = `${readerSettings.fontSize}px`;
   body.style.lineHeight = String(readerSettings.lineHeight);
-  body.classList.toggle("font-sans", readerSettings.fontFamily === "sans");
+  body.classList.toggle("font-serif", readerSettings.fontFamily === "serif");
+  document.querySelectorAll("[data-theme]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.theme === readerSettings.theme);
+  });
 }
 
 async function openNovelInReader(slug, title, preferredChapter = null) {
@@ -374,9 +377,18 @@ async function init() {
   });
 
   let scrollSaveTimer = null;
+  const updateScrollTopBtn = () => {
+    const readerView = el("reader-view");
+    const btn = el("scroll-top-btn");
+    if (!btn || !readerView) return;
+    const show = !readerView.classList.contains("hidden") && window.scrollY > 300;
+    btn.classList.toggle("hidden", !show);
+  };
+
   window.addEventListener(
     "scroll",
     () => {
+      updateScrollTopBtn();
       if (scrollSaveTimer) clearTimeout(scrollSaveTimer);
       scrollSaveTimer = setTimeout(() => {
         saveCurrentScrollPosition();
@@ -408,9 +420,21 @@ async function init() {
   el("next-top").addEventListener("click", () => stepChapter(1));
   el("next-bottom").addEventListener("click", () => stepChapter(1));
 
+  const toggleChapters = () => {
+    el("chapter-picker-panel").classList.toggle("hidden");
+  };
+
+  el("toggle-chapters-top").addEventListener("click", toggleChapters);
+  el("toggle-chapters-bottom").addEventListener("click", toggleChapters);
+
   el("chapter-select").addEventListener("change", (e) => {
     currentIndex = Number(e.target.value);
+    el("chapter-picker-panel").classList.add("hidden");
     renderCurrentChapter(0);
+  });
+
+  el("scroll-top-btn").addEventListener("click", () => {
+    window.scrollTo({ top: 0, behavior: "smooth" });
   });
 
   el("toggle-settings").addEventListener("click", () => {
@@ -439,6 +463,14 @@ async function init() {
 
   el("font-toggle").addEventListener("click", async () => {
     readerSettings.fontFamily = readerSettings.fontFamily === "serif" ? "sans" : "serif";
+    applyReaderSettings();
+    await saveReaderSettings(readerSettings);
+  });
+
+  const lineHeights = [1.55, 1.7, 1.95];
+  el("line-height-toggle").addEventListener("click", async () => {
+    const idx = lineHeights.indexOf(readerSettings.lineHeight);
+    readerSettings.lineHeight = lineHeights[(idx + 1) % lineHeights.length];
     applyReaderSettings();
     await saveReaderSettings(readerSettings);
   });
